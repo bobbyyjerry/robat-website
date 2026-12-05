@@ -49,11 +49,40 @@ async function main(){
   const repeat=await(await call({action:'audience',campaign_id:c.id})).json();assert.equal(repeat.ready,0);assert.equal(repeat.already_notified,1);
   assert.equal((await call({action:'send',campaign_id:c.id})).status,400);assert.equal(sends,0);
   assert.equal((await call({action:'test',campaign_id:c.id})).status,400);assert.equal(sends,0);
+  assert.equal((await call({action:'review',review_id:c.id,review_token:'bad-token'},'invalid')).status,403);assert.equal(sends,0);
+  const previousFetch=global.fetch;
+  global.fetch=async(url,options={})=>{
+    if(String(url).includes('/rest/v1/launch_review_requests?')){return respond([]);}
+    return previousFetch(url,options);
+  };
+  assert.equal((await call({action:'review',review_id:c.id,review_token:'a'.repeat(64)},'invalid')).status,403);assert.equal(sends,0);
+  // A privileged job chooses the review destination. Client-supplied recipients
+  // cannot redirect it, and the review is always logged separately as a test.
+  let reviewPayload, claimed=false;
+  const job={id:c.id,campaign_id:c.id,campaign_version:c.updated_at,recipient_email:'owner@example.com',first_name:'Faith',expires_at:new Date(Date.now()+600000).toISOString()};
+  global.fetch=async(url,options={})=>{
+    url=String(url);
+    if(url.includes('/rest/v1/launch_review_requests?')){return respond([job]);}
+    if(url.endsWith('/rest/v1/rpc/launch_claim_review')){
+      if(claimed){return respond(null);}claimed=true;job.notification_id=c.id;reviewPayload=JSON.parse(options.body).p_payload;
+      assert.deepEqual(reviewPayload.to,['owner@example.com']);assert(reviewPayload.subject.startsWith('[TEST] '));assert(reviewPayload.text.includes('Hi Faith,'));
+      return respond({id:c.id,payload:reviewPayload});
+    }
+    if(url.includes('/rest/v1/launch_notifications?')&&options.method==='PATCH'){return respond([]);}
+    if(url.includes('/rest/v1/launch_notifications?')&&options.method!=='PATCH'){return respond([{id:c.id,status:'accepted',provider_id:'mock-provider-id'}]);}
+    if(url==='https://api.resend.com/emails/mock-provider-id'){return respond({last_event:'delivered'});}
+    return previousFetch(url,options);
+  };
+  assert.equal((await(await call({action:'review',review_id:c.id,review_token:'a'.repeat(64),to:'customer@example.com'},'invalid')).json()).result.status,'accepted');
+  assert.equal(sends,1);assert.equal((await(await call({action:'review',review_id:c.id,review_token:'a'.repeat(64)},'invalid')).json()).result.status,'already_claimed');assert.equal(sends,1);
+  assert.equal((await(await call({action:'review',status_only:true,review_id:c.id,review_token:'a'.repeat(64)},'invalid')).json()).result.status,'delivered');assert.equal(sends,1,'A review delivery check must never resend');
+  job.expires_at=new Date(Date.now()-1000).toISOString();
+  assert.equal((await call({action:'review',review_id:c.id,review_token:'a'.repeat(64)},'invalid')).status,403);assert.equal(sends,1);
   // Public content must have no old scheduled date, even in generated route metadata.
   const context=vm.createContext({module:{exports:{}}});
   for(const f of ['config.js','script.js']){vm.runInContext(fs.readFileSync(f,'utf8'),context,{filename:f});}
   assert(context.module.exports.some(p=>p.path==='/launch-update/'));
   for(const p of context.module.exports){assert(!/7 December 2026|2026-12-07/.test(p.description));}
-  console.log('Passed eligibility, refund exclusions, payment matching, personalization/XSS, authentication, CORS, multi-order deduplication, explicit send gates and route metadata tests. Real sends: '+sends);
+  console.log('Passed eligibility, refund exclusions, payment matching, personalization/XSS, authentication, CORS, deduplication, send gates, scoped review recipient/expiry and route metadata tests. Mock sends: '+sends+'. Real sends: 0.');
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

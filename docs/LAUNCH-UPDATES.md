@@ -26,6 +26,8 @@ Open [ROBAT Admin](https://robatfit.com/admin.html), sign in, and choose **Launc
 
 ## Backend and verification
 
+Personal-address review copies can also be approved through privileged administration using `launch_review_requests`. These requests contain a fixed recipient, campaign version, greeting, and the hash of a random 256-bit capability that expires after 15 minutes. Only privileged administration can create a request. The `review` action can send only that approved test payload, and a transactional claim reuses the same notification log and provider idempotency key on retries. `status_only` checks delivery without sending. Review copies carry `[TEST]` in the subject and never count as customer notifications. The capability grants no Admin access or customer-send permissions. `supabase/launch-review-requests.sql` contains the private table and claim function.
+
 `supabase/launch-notifications.sql` adds private campaign, audience-confirmation and notification-log tables, enables RLS, and grants access only to the service role. The Edge Function validates the bearer token through Supabase Auth and checks the existing admins table before any action. Public clients can read only the approved announcement through the existing public settings policy.
 
 The function reuses the existing server-side `PAYSTACK_SECRET_KEY`, `RESEND_API_KEY`, `RECEIPT_FROM`, `RECEIPT_REPLY_TO`, `SITE_URL`, and optional `EXTRA_ALLOWED_ORIGINS`. Payment/order/stock records are read only by this system. Customer addresses and payment references are never returned in the public announcement API or included in analytics events.

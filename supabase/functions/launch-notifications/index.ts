@@ -80,13 +80,40 @@ export async function handler(req: Request){
   if(req.method!=="POST"){return reply({error:"POST required"},405);}
   if(origin&&!allowed.includes(origin)){return reply({error:"Origin not allowed"},403);}
   try{
+    const b=await req.json();
+    if(b.action==="review"){
+      // This capability can send only the exact review approved in the private
+      // administration table. It grants no Admin or customer-send access.
+      if(!/^[0-9a-f-]{36}$/i.test(b.review_id||"")||!/^[0-9a-f]{64}$/.test(b.review_token||"")){return reply({error:"Invalid review authorization"},403);}
+      const hash=[...new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(b.review_token)))].map(x=>x.toString(16).padStart(2,"0")).join("");
+      const job=(await db("launch_review_requests?id=eq."+b.review_id+"&token_hash=eq."+hash))[0];
+      if(!job||Date.parse(job.expires_at)<=Date.now()){return reply({error:"Review authorization expired or invalid"},403);}
+      if(b.status_only===true){
+        if(!job.notification_id){return reply({review:true,result:{status:"pending"}});}
+        const n=(await db("launch_notifications?id=eq."+job.notification_id+"&select=id,status,provider_id"))[0];
+        if(!n){throw new Error("Review log not found.");}
+        if(n.provider_id&&n.status==="accepted"){
+          const r=await fetch("https://api.resend.com/emails/"+encodeURIComponent(n.provider_id),{headers:{Authorization:`Bearer ${RESEND}`},signal:AbortSignal.timeout(10000)});
+          if(!r.ok){return reply({review:true,result:{status:n.status,delivery_check_available:false}});}
+          const event=(await r.json()).last_event;
+          const status=["delivered","opened","clicked"].includes(event)?"delivered":["bounced","failed","suppressed"].includes(event)?"bounced":"accepted";
+          if(status!==n.status){await db("launch_notifications?id=eq."+n.id,"PATCH",{status,error:status==="bounced"?"Provider reported a delivery failure.":null});}
+          return reply({review:true,result:{status,delivery_check_available:true}});
+        }
+        return reply({review:true,result:{status:n.status}});
+      }
+      if(!RESEND||!FROM){throw new Error("Resend is not configured.");}
+      const c=await campaign(job.campaign_id);
+      if(c.updated_at!==job.campaign_version){throw new Error("The email changed. Authorize a new review.");}
+      const n=await rpc("launch_claim_review",{p_id:job.id,p_token_hash:hash,p_payload:emailPayload(c,job.first_name,job.recipient_email,FROM,REPLY,SITE,true)});
+      return reply({review:true,result:n?await deliver(n):{status:"already_claimed"}});
+    }
     const auth=req.headers.get("Authorization")||"";
     if(!auth.startsWith("Bearer ")){return reply({error:"Admin sign-in required"},401);}
     const ar=await fetch(URL_BASE+"/auth/v1/user",{headers:{apikey:SERVICE,Authorization:auth},signal:AbortSignal.timeout(10000)});
     if(!ar.ok){return reply({error:"Admin session expired"},401);}
     const user=await ar.json();const email=normalizeEmail(user.email);
     if(!user.id||!email||!(await db("admins?email=eq."+encodeURIComponent(email)+"&select=email")).length){return reply({error:"Admin access required"},403);}
-    const b=await req.json();
     if(b.action==="load"){
       return reply({campaigns:await db("launch_campaigns?select=*&order=created_at.desc"),defaults:{subject:SUBJECT,body:BODY},configured:!!(RESEND&&FROM),test_recipient:email});
     }
