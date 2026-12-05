@@ -100,7 +100,8 @@ export async function handler(req: Request){
     }
     if(b.action==="save_campaign"){
       if(!validText(b.name,120)||!validText(b.subject,200)||/[\r\n]/.test(b.subject)||!validText(b.body,12000)){throw new Error("Check email name, subject and body.");}
-      return reply({campaign:await rpc("launch_save_campaign",{p_id:b.id||null,p_name:b.name.trim(),p_subject:b.subject.trim(),p_body:b.body.trim()})});
+      const saved=await rpc("launch_save_campaign",{p_id:b.id||null,p_name:b.name.trim(),p_subject:b.subject.trim(),p_body:b.body.trim()});
+      return reply({campaign:Array.isArray(saved)?saved[0]:saved});
     }
     const c=await campaign(b.campaign_id);
     if(b.action==="preview"){
