@@ -50,7 +50,7 @@ var ROBAT_CONFIG = {
 
   launch: {
     preorderOpensAt: "2026-11-16T00:00:00+01:00",
-    fullLaunchDate: "2026-12-07"
+    fullLaunchDate: null
   },
 
   shipping: {
@@ -77,6 +77,7 @@ var ROBAT_CONFIG = {
 
 /* Small helpers so templates don't repeat this logic. */
 function robatFormatReleaseDate(date){
+  if(!date){ return "Official launch date to be announced"; }
   return new Date(date).toLocaleDateString("en-GB", {
     timeZone:"Africa/Lagos", day:"numeric", month:"long", year:"numeric"
   });
@@ -84,3 +85,17 @@ function robatFormatReleaseDate(date){
 /* Prices come from the database now (see store.js); this stays only so
    older template code that calls it cannot break. */
 function robatPriceLabel(){ return "See Shop"; }
+
+/* Public defaults also work if the announcement service is unavailable. */
+var ROBAT_LAUNCH_UPDATE = {
+  enabled: true,
+  officialDate: null,
+  heading: "A LITTLE MORE TIME. A BETTER ROBAT EXPERIENCE.",
+  body: "To everyone who has been waiting for ROBAT GENERA, we have an important update.\n\nOur original launch was scheduled for December 7, 2026. However, we need a little more time to complete our final preparations.\n\nAt ROBAT, we're building more than just clothing. We're creating something that represents quality, confidence, and purpose. We want every detail to reflect that vision.\n\nRather than rush the process, we've decided to give ourselves a little more time to prepare for the release.\n\nThe good news is that we're still targeting December 2026 for our official launch.\n\nTo everyone who has supported us and placed a preorder, thank you for believing in ROBAT.\n\nThe wait is almost over.",
+  signoff: "ROBAT — BUILT FOR MORE."
+};
+function robatLaunchStatus(){
+  return ROBAT_CONFIG.launch.fullLaunchDate
+    ? "GENERA LAUNCHES " + robatFormatReleaseDate(ROBAT_CONFIG.launch.fullLaunchDate).toUpperCase()
+    : "COMING DECEMBER 2026 — OFFICIAL LAUNCH DATE TO BE ANNOUNCED";
+}

@@ -96,7 +96,7 @@ function renderLogin(){
 }
 
 /* ---------- shell ---------- */
-var TABS = [["orders","Orders"],["products","Products & prices"],["stock","Stock"],["shipping","Shipping"],["settings","Settings"]];
+var TABS = [["orders","Orders"],["products","Products & prices"],["stock","Stock"],["shipping","Shipping"],["settings","Settings"],["launch","Launch updates"]];
 function start(){
   clear(userEl);
   userEl.appendChild(h("span", { text:session.email || "" }));
@@ -110,7 +110,7 @@ function showTab(name){
   var panel = h("div", { id:"panel" });
   root.appendChild(tabs); root.appendChild(panel);
   say("Loading…");
-  var fn = { orders:tabOrders, products:tabProducts, stock:tabStock, shipping:tabShipping, settings:tabSettings }[name];
+  var fn = { orders:tabOrders, products:tabProducts, stock:tabStock, shipping:tabShipping, settings:tabSettings, launch:tabLaunch }[name];
   return fn(panel).then(function(){ say(""); }).catch(function(e){ if(e.message !== "expired"){ say("Couldn’t load: " + e.message, true); } });
 }
 function saveWrap(btn, p, okMsg){
@@ -443,6 +443,97 @@ function tabSettings(panel){
     panel.appendChild(h("section", { class:"card" }, h("h2", { text:"Returns & refunds policy" }),
       h("p", { class:"small", text:"Write your policy here when it’s ready. Leave a blank line between paragraphs. Until you save something, the Returns page says the policy isn’t finalised. Have a qualified lawyer review it." }),
       field("Policy text", pol, "s-pol"), h("div", { class:"row-actions" }, pSave)));
+  });
+}
+
+/* ---------- LAUNCH UPDATES ---------- */
+function launchCall(data, retried){
+  return fetch(CFG.url + "/functions/v1/launch-notifications", {
+    method:"POST", headers:{ apikey:CFG.publishableKey, Authorization:"Bearer " + session.access_token, "Content-Type":"application/json" }, body:JSON.stringify(data)
+  }).then(function(r){
+    if(r.status === 401 && !retried){ return refresh().then(function(ok){ if(ok){ return launchCall(data,true); } throw new Error("Please log in again."); }); }
+    return r.json().then(function(j){ if(!r.ok){ throw new Error(j.error || "Launch update request failed."); } return j; });
+  });
+}
+function tabLaunch(panel){
+  return Promise.all([launchCall({action:"load"}),rest("GET","settings?key=eq.launch_update&select=value")]).then(function(data){
+    var info=data[0], u=data[1][0] ? data[1][0].value : ROBAT_LAUNCH_UPDATE;
+    var selected=info.campaigns[0] || null, snapshot=null, dirty=false;
+    panel.appendChild(h("h1",{text:"GENERA launch updates"}));
+    panel.appendChild(h("p",{class:"small",text:"Website publishing and email sending are separate. Saving an announcement or email draft never sends customer emails."}));
+    var headline=h("input",{id:"lu-heading",type:"text",maxLength:200,value:u.heading});
+    var announcement=h("textarea",{id:"lu-body",rows:12,maxLength:12000,value:u.body});
+    var signoff=h("input",{id:"lu-signoff",type:"text",maxLength:200,value:u.signoff});
+    var date=h("input",{id:"lu-date",type:"date",value:u.officialDate||""});
+    var enabled=h("input",{type:"checkbox",checked:u.enabled!==false});
+    var publish=h("button",{type:"button",class:"btn solid",text:"Publish website announcement",onclick:function(){
+      saveWrap(publish,launchCall({action:"save_announcement",announcement:{heading:headline.value,body:announcement.value,signoff:signoff.value,officialDate:date.value||null,enabled:enabled.checked}}),"Website announcement published. Reload the storefront to see it.");
+    }});
+    panel.appendChild(h("section",{class:"card"},h("h2",{text:"Website announcement"}),
+      field("Heading",headline,"lu-heading"),field("Message (blank lines separate paragraphs)",announcement,"lu-body"),field("Sign-off",signoff,"lu-signoff"),
+      field("Official launch date — leave empty until confirmed",date,"lu-date"),h("label",{},enabled," Show the announcement banner"),h("div",{class:"row-actions"},publish,h("a",{href:"/launch-update/",target:"_blank",rel:"noopener",class:"btn",text:"View public update"}))));
+    var picker=h("select",{id:"lu-campaign"});
+    var name=h("input",{id:"lu-name",type:"text",maxLength:120});
+    var subject=h("input",{id:"lu-subject",type:"text",maxLength:200});
+    var message=h("textarea",{id:"lu-email",rows:20,maxLength:12000});
+    var note=h("p",{class:"small"}), preview=h("div",{class:"launch-preview"});
+    var recipients=h("p",{class:"warn",text:"Check verified recipients before sending."});
+    var approve=h("input",{type:"checkbox"}), confirm=h("input",{id:"lu-confirm",type:"text",autocomplete:"off",placeholder:"Check recipients first"});
+    var testApprove=h("input",{type:"checkbox"});
+    var results=h("div",{"aria-live":"polite"});
+    function invalidate(){ snapshot=null;approve.checked=false;confirm.value="";recipients.textContent="Check verified recipients before sending."; }
+    function drawPicker(){clear(picker);info.campaigns.forEach(function(c){picker.appendChild(h("option",{value:c.id,text:c.name+(c.locked_at?" (locked)":" (draft)")}));});picker.appendChild(h("option",{value:"new",text:"New email update"}));picker.value=selected?selected.id:"new";}
+    function drawDraft(){
+      name.value=selected?selected.name:"December launch update";subject.value=selected?selected.subject:info.defaults.subject;message.value=selected?selected.body:info.defaults.body;
+      name.disabled=subject.disabled=message.disabled=!!(selected&&selected.locked_at);
+      note.textContent=selected&&selected.locked_at?"This update is locked because customer sending has begun. Use New email update for the confirmed launch date. Retrying this update keeps its existing recipient log.":"Use {{first_name}} for personalization and **text** for emphasis. Save the draft before previewing or checking recipients.";
+      dirty=false;invalidate();clear(preview);clear(results);
+    }
+    picker.addEventListener("change",function(){selected=info.campaigns.find(function(c){return c.id===picker.value;})||null;drawDraft();});
+    [name,subject,message].forEach(function(e){e.addEventListener("input",function(){dirty=true;invalidate();clear(preview);});});
+    function saved(){ if(!selected||dirty){say("Save the email draft first.",true);return false;}return true; }
+    function run(btn,action,fn){
+      if(!saved()){return;}btn.disabled=true;say("Working…");
+      return launchCall(Object.assign({action:action,campaign_id:selected.id},fn&&fn.args||{})).then(function(j){say("");if(fn&&fn.done){fn.done(j);}}).catch(function(e){say(e.message,true);}).finally(function(){btn.disabled=false;});
+    }
+    var save=h("button",{type:"button",class:"btn solid",text:"Save email draft",onclick:function(){
+      saveWrap(save,launchCall({action:"save_campaign",id:selected&&selected.id,name:name.value,subject:subject.value,body:message.value}).then(function(j){
+        selected=j.campaign;var at=info.campaigns.findIndex(function(c){return c.id===selected.id;});if(at<0){info.campaigns.unshift(selected);}else{info.campaigns[at]=selected;}drawPicker();drawDraft();
+      }),"Email draft saved. No emails sent.");
+    }});
+    var previewBtn=h("button",{type:"button",class:"btn",text:"Preview email",onclick:function(){run(previewBtn,"preview",{done:function(j){clear(preview);preview.appendChild(h("h3",{text:j.subject}));var frame=h("iframe",{title:"ROBAT email preview",sandbox:"",class:"launch-email-frame"});frame.srcdoc=j.html;preview.appendChild(frame);}});}});
+    var test=h("button",{type:"button",class:"btn",text:"Send admin test email",onclick:function(){
+      if(!testApprove.checked){say("Confirm sending a test to your admin address first.",true);return;}
+      run(test,"test",{args:{confirm:"SEND ADMIN TEST"},done:function(j){say("Admin test to "+j.test_recipient+": "+j.result.status+". Use Refresh delivery results to check delivery.");testApprove.checked=false;}});
+    }});
+    var check=h("button",{type:"button",class:"btn",text:"Check eligible paid customers",onclick:function(){run(check,"audience",{done:function(j){
+      snapshot=j;approve.checked=false;confirm.value="";confirm.placeholder="Type SEND "+j.ready;
+      recipients.textContent="Verified eligible customers: "+j.eligible+". Ready for this update: "+j.ready+". Already notified: "+j.already_notified+". Blocked/pending: "+j.blocked+". Verification errors: "+j.verification_errors+". Exclusions: "+JSON.stringify(j.excluded)+". Confirmation expires in 10 minutes. Each send processes up to 10 customers.";
+    }});}});
+    var send=h("button",{type:"button",class:"btn solid",text:"Notify Paid Preorder Customers",onclick:function(){
+      if(!snapshot||!snapshot.ready||!approve.checked||confirm.value!=="SEND "+snapshot.ready){say("Check recipients, approve customer sending, and type the exact confirmation shown.",true);return;}
+      run(send,"send",{args:{audience_id:snapshot.audience_id,confirm:confirm.value},done:function(j){
+        invalidate();if(selected){selected.locked_at=true;name.disabled=subject.disabled=message.disabled=true;note.textContent="Customer sending has begun. This update is locked. Create a new update for a different message.";}
+        say("Processed "+j.results.length+" send attempts. Remaining in this batch: "+j.remaining+". Verification errors: "+j.verification_errors+". Refresh delivery results, then recheck recipients before further sends or retries.");
+      }});
+    }});
+    var refreshResults=h("button",{type:"button",class:"btn",text:"Refresh delivery results",onclick:function(){run(refreshResults,"results",{done:function(j){
+      clear(results);var counts={};j.history.forEach(function(n){var label=(n.is_test?"Test ":"Customer ")+n.status;counts[label]=(counts[label]||0)+1;});
+      results.appendChild(h("p",{text:JSON.stringify(counts)}));
+      if(j.delivery_check_error){results.appendChild(h("p",{class:"warn",text:"Some provider delivery checks were unavailable. Accepted means Resend accepted the email, not confirmed delivery. Check the Resend dashboard or API key permissions."}));}
+      results.appendChild(h("p",{class:"small",text:"Failed provider rejections can be retried after fixing the cause. Unknown outcomes can be retried for 23 hours using this same update. Older unknown outcomes require manual verification in Resend. Bounced addresses require manual review and are not resent."}));
+      var tbody=h("tbody");j.history.forEach(function(n){tbody.appendChild(h("tr",{},[n.email,n.is_test?"Admin test":"Customer",n.status,String(n.attempts),n.error||"—"].map(function(v){return h("td",{text:v});})));});
+      results.appendChild(h("div",{class:"table-wrap"},h("table",{class:"admin-table"},h("thead",{},h("tr",{},["Recipient","Type","Status","Attempts","Details"].map(function(v){return h("th",{text:v});}))),tbody)));
+    }});}});
+    panel.appendChild(h("section",{class:"card"},h("h2",{text:"Paid preorder email updates"}),
+      info.configured?null:h("p",{class:"warn",text:"Resend sender settings are missing on the server. Sending is disabled until configured."}),
+      field("Email update",picker,"lu-campaign"),field("Internal update name",name,"lu-name"),field("Subject",subject,"lu-subject"),field("Email body",message,"lu-email"),note,
+      h("div",{class:"row-actions"},save,previewBtn),preview,
+      h("label",{},testApprove," Send a test only to my signed-in admin address: "+info.test_recipient),h("div",{class:"row-actions"},test),
+      h("h3",{text:"Customer sending requires your approval"}),h("p",{class:"small",text:"Only live Paystack-confirmed preorders qualify. Cancelled orders, stock reviews, unpaid orders, tests and orders with active or completed refunds are excluded. The same email address receives each update once. Payment/refund checks run again before sending."}),
+      h("div",{class:"row-actions"},check),recipients,h("label",{},approve," I explicitly approve sending this update to the verified customers shown above."),
+      field("Type SEND followed by the ready count",confirm,"lu-confirm"),h("div",{class:"row-actions"},send,refreshResults),results));
+    drawPicker();drawDraft();
   });
 }
 

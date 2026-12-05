@@ -1,0 +1,12 @@
+# Supabase CLI settings (only used if you deploy with the CLI).
+# Browser and Paystack callers don't carry a Supabase login token, so these
+# three functions run with JWT verification off and check their own inputs.
+[functions.create-order]
+verify_jwt = false
+[functions.verify-payment]
+verify_jwt = false
+[functions.paystack-webhook]
+verify_jwt = false
+# Validates the bearer token with Auth and checks the private admins table.
+[functions.launch-notifications]
+verify_jwt = false

@@ -1,4 +1,7 @@
-(function(){
+(function(start){
+  if(typeof window !== "undefined" && window.RobatLaunch){ window.RobatLaunch.ready.then(start); }
+  else { start(); }
+})(function(){
 "use strict";
 
 
@@ -15,8 +18,8 @@ var MARK_CREAM = "/images/logo-cream.png";
 var RELEASE = ROBAT_CONFIG.launch;
 var PREORDER_START = Date.parse(RELEASE.preorderOpensAt);
 var PREORDER_DATE = robatFormatReleaseDate(RELEASE.preorderOpensAt);
-var LAUNCH_DATE = robatFormatReleaseDate(RELEASE.fullLaunchDate);
-var PREORDER_SCHEDULE = "Limited preorders for GENERA in Black begin on " + PREORDER_DATE + ". The full launch is on " + LAUNCH_DATE + ".";
+var LAUNCH_DATE = robatLaunchStatus();
+var PREORDER_SCHEDULE = "Limited preorders for GENERA in Black opened on " + PREORDER_DATE + ". " + LAUNCH_DATE + ".";
 var HOME_DESCRIPTION = "ROBAT is a premium performance gymwear brand from Lagos, Nigeria. " + PREORDER_SCHEDULE;
 var preorderCountdownTimeout;
 
@@ -131,7 +134,7 @@ var ARTICLES = [
     title: "Why GENERA Is A Preorder",
     dek: "How GENERA is being released, and why it starts as a limited preorder.",
     body: [
-      "The countdown on our homepage shows when preorders are scheduled to begin in Lagos.",
+      "The homepage has the latest GENERA launch update.",
       PREORDER_SCHEDULE + " White and Sand are coming soon. Preorder prices are lower than the original prices, and you pay securely online. Because it is a preorder, delivery timelines are confirmed after you order \u2014 we would rather tell you that plainly than promise a date we cannot yet keep.",
       "A preorder is a slower way to sell than shipping from a warehouse shelf. It is also the way we know to make sure the first thing you actually receive from ROBAT holds up to the standard the rest of this site claims to have.",
       "So this page will stay plain instead of hyped. The Shop, the Journal and the newsletter are the places real updates land first \u2014 not a hype cycle, just what is actually true, when it becomes true."
@@ -215,7 +218,7 @@ var VALUES = [
     short: "Placeholder photography stays labelled as a placeholder. We&#39;d rather be plain than pretend.",
     body: [
       "Honesty is the value that shapes this entire site more than any other. Every image that is not yet real photography stays plainly captioned instead of pretending to be a finished campaign. Every page that does not yet have a confirmed date says so plainly instead of inventing one.",
-      "The dates we publish give people a clear timeline for following the brand. The homepage countdown shows the start of preorders in Lagos time.",
+      "The dates we publish give people a clear timeline for following the brand. The homepage shows the current launch status.",
       "That is also why this page exists as a real, separate page instead of a single paragraph buried on the About tab. If honesty is a value we claim, it has to be visible in how the site itself is built, not just in what it says about itself."
     ]
   },
@@ -394,13 +397,13 @@ var FAQS = [
     slug: "stay-updated", category: "engineered", q: "How can I stay updated?",
     body: [
       "Follow the Journal or sign up for the newsletter for updates on fabrics, manufacturing and future releases.",
-      "The homepage has the confirmed dates for GENERA preorders and the full launch."
+      "The homepage has the latest preorder information and official launch status."
     ]
   },
   {
     slug: "launch-date", category: "contact", q: "When does ROBAT launch?",
     body: [
-      "GENERA launches on " + LAUNCH_DATE + ". Limited preorders in Black begin on " + PREORDER_DATE + " at midnight, Lagos time.",
+      LAUNCH_DATE + ". Limited preorders in Black opened on " + PREORDER_DATE + " at midnight, Lagos time.",
       "Limited. Intentional. Made to move &mdash; that part has not changed."
     ]
   },
@@ -526,6 +529,7 @@ addPage("/acceptable-use", "Acceptable Use Policy", "Rules for using the ROBAT w
 addPage("/shipping-policy", "Shipping Policy", "Delivery areas, fees and preorder timelines for ROBAT orders in Nigeria.", pageShippingPolicy);
 addPage("/returns-policy", "Returns & Refunds Policy", "ROBAT's approach to returns and refunds.", pageReturnsPolicy);
 addPage("/accessibility", "Accessibility Statement", "ROBAT's accessibility aims and how to report a barrier.", pageAccessibilityStatement);
+addPage("/launch-update", "GENERA Launch Update", "COMING DECEMBER 2026 — OFFICIAL LAUNCH DATE TO BE ANNOUNCED. An update for the ROBAT community.", pageLaunchUpdate);
 
 addSection("/about", PILLARS, "title", "dek", pagePillar);
 addSection("/engineered", ENGINEERED_ITEMS, "t", "c", pageEngineeredItem);
@@ -578,7 +582,8 @@ function render(route){
   var html = page.template();
   setSEO(route, page);
 
-  app.innerHTML = navHTML() + "<main id=\"main-content\" tabindex=\"-1\">" + html + "</main>" + footerHTML();
+  app.classList.toggle("has-launch-banner", ROBAT_LAUNCH_UPDATE.enabled !== false);
+  app.innerHTML = navHTML() + launchBannerHTML() + "<main id=\"main-content\" tabindex=\"-1\">" + html + "</main>" + footerHTML();
   if(route === "/"){ startPreorderCountdown(app); }
   wireNav();
   wireNewsletterForms();
@@ -630,7 +635,7 @@ function footerHTML(){
         '<p class="lead" style="font-size:13px;margin-top:14px;">People. Progress. Purpose.</p>' +
       '</div>' +
       '<div><h4>Brand</h4><a href="/shop/">Shop</a><a href="/size-guide/">Size Guide</a><a href="/about/">About ROBAT</a><a href="/engineered/">Engineered</a><a href="/journal/">Journal</a></div>' +
-      '<div><h4>Get In Touch</h4><a href="/contact/">Contact</a><a href="/track/">Track Your Order</a><a href="/journal/">Latest Notes</a></div>' +
+      '<div><h4>Get In Touch</h4><a href="/contact/">Contact</a><a href="/track/">Track Your Order</a><a href="/launch-update/">GENERA Launch Update</a><a href="/journal/">Latest Notes</a></div>' +
       '<nav class="foot-policies" aria-labelledby="foot-policies-heading">' +
         '<h4 id="foot-policies-heading">Policies</h4>' +
         '<a href="/terms/">Terms &amp; Conditions</a><a href="/shipping-policy/">Shipping Policy</a><a href="/returns-policy/">Returns &amp; Refunds Policy</a>' +
@@ -725,18 +730,33 @@ function newsletterHTML(){
 function preorderCountdownHTML(){
   return '<div class="preorder-countdown" aria-labelledby="preorder-title">' +
     '<h2 id="preorder-title">GENERA release dates</h2>' +
-    '<p>Preorders <time datetime="' + RELEASE.preorderOpensAt + '">' + PREORDER_DATE + '</time> <span class="preorder-timezone">· Midnight WAT</span></p>' +
-    '<div class="preorder-clock" role="timer" aria-label="Time until preorders begin" hidden>' +
-      ["Days", "Hours", "Minutes", "Seconds"].map(function(unit){
-        return '<div><span class="preorder-count">00</span><span class="preorder-unit">' + unit + '</span></div>';
-      }).join("") +
-    '</div>' +
-    '<p>Full launch <time datetime="' + RELEASE.fullLaunchDate + '">' + LAUNCH_DATE + '</time></p>' +
+    '<p>Preorders opened <time datetime="' + RELEASE.preorderOpensAt + '">' + PREORDER_DATE + '</time></p>' +
+    '<p class="launch-status">' + robatEscapeAttr(LAUNCH_DATE) + '</p>' +
   '</div>';
+}
+
+function launchBannerHTML(){
+  if(ROBAT_LAUNCH_UPDATE.enabled === false){ return ""; }
+  return '<aside class="launch-banner" aria-label="GENERA launch announcement"><div class="wrap">' +
+    '<div><span class="eyebrow">GENERA / LAUNCH UPDATE</span><p>' + robatEscapeAttr(ROBAT_LAUNCH_UPDATE.heading) + '</p>' +
+    '<span class="launch-status">' + robatEscapeAttr(LAUNCH_DATE) + '</span></div>' +
+    '<a href="/launch-update/" class="link">Read the update <span aria-hidden="true">↗</span></a></div></aside>';
+}
+function pageLaunchUpdate(){
+  var u = ROBAT_LAUNCH_UPDATE;
+  return '<section class="launch-letter"><div class="wrap"><article class="launch-letter-inner">' +
+    '<div class="eyebrow">A NOTE TO THE ROBAT COMMUNITY</div><h1>' + robatEscapeAttr(u.heading) + '</h1>' +
+    '<p class="launch-letter-status">' + robatEscapeAttr(LAUNCH_DATE) + '</p>' +
+    u.body.split(/\n\s*\n/).map(function(p){ return '<p>' + robatEscapeAttr(p) + '</p>'; }).join("") +
+    '<p class="launch-signoff">' + robatEscapeAttr(u.signoff || "ROBAT — BUILT FOR MORE.") + '</p>' +
+    '<div class="launch-support"><p>Already placed a preorder? Your existing order status remains available. For support, cancellation or refund requests, please contact ROBAT with your order number.</p>' +
+    '<a class="link" href="/track/">Track your order</a> <a class="link" href="/contact/">Contact ROBAT</a> <a class="link" href="/returns-policy/">Cancellation &amp; refunds</a></div>' +
+    '</article></div></section>';
 }
 
 function startPreorderCountdown(root){
   var clock = root.querySelector(".preorder-clock");
+  if(!clock){ return; }
   var heading = root.querySelector("#preorder-title");
   var digits = clock.querySelectorAll(".preorder-count");
 
@@ -1701,4 +1721,4 @@ window.addEventListener("popstate", syncRoute);
 window.addEventListener("hashchange", syncRoute);
 syncRoute();
 
-})();
+});

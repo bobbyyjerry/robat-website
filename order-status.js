@@ -111,6 +111,16 @@ function render(o, gateway){
       ? "We\u2019ve emailed a copy of this receipt to " + (o.email || "you") + ". If you can\u2019t find it, check your spam folder."
       : "Keep this receipt: use the button below to print it or save it as a PDF."));
     if(!underReview && !cancelled){
+      if((o.items || []).some(function(i){ return i.is_preorder; }) && o.fulfilment_status !== "shipped" && o.fulfilment_status !== "delivered" && o.fulfilment_status !== "cancelled"){
+        var launchNote = el("p", "of-note", robatLaunchStatus() + ". Your paid preorder remains confirmed. Launch and dispatch updates will be communicated separately.");
+        nodes.push(launchNote);
+        if(window.RobatLaunch){ window.RobatLaunch.ready.then(function(){ launchNote.textContent = robatLaunchStatus() + ". Your paid preorder remains confirmed. Launch and dispatch updates will be communicated separately."; }); }
+        var help = el("p", "of-note");
+        help.appendChild(link("/launch-update/", "Read the launch update"));
+        help.appendChild(document.createTextNode(" · "));
+        help.appendChild(link("/returns-policy/", "Cancellation and refund information"));
+        nodes.push(help);
+      }
       nodes.push(el("p", "of-note", "Delivery timelines will be confirmed after your order, and we will contact you using the details you gave us."));
     }
     nodes.push(contactLine());
