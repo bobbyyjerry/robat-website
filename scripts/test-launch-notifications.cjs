@@ -58,16 +58,19 @@ async function main(){
   assert.equal((await call({action:'review',review_id:c.id,review_token:'a'.repeat(64)},'invalid')).status,403);assert.equal(sends,0);
   // A privileged job chooses the review destination. Client-supplied recipients
   // cannot redirect it, and the review is always logged separately as a test.
-  let reviewPayload, claimed=false;
+  let reviewPayload, claimed=false, refundBlocked=false;
   const job={id:c.id,campaign_id:c.id,campaign_version:c.updated_at,recipient_email:'owner@example.com',first_name:'Faith',expires_at:new Date(Date.now()+600000).toISOString()};
   global.fetch=async(url,options={})=>{
     url=String(url);
     if(url.includes('/rest/v1/launch_review_requests?')){return respond([job]);}
-    if(url.endsWith('/rest/v1/rpc/launch_claim_review')){
+    if(url.endsWith('/rest/v1/rpc/launch_claim_approved_email')){
       if(claimed){return respond(null);}claimed=true;job.notification_id=c.id;reviewPayload=JSON.parse(options.body).p_payload;
-      assert.deepEqual(reviewPayload.to,['owner@example.com']);assert(reviewPayload.subject.startsWith('[TEST] '));assert(reviewPayload.text.includes('Hi Faith,'));
+      assert.deepEqual(reviewPayload.to,[job.recipient_email]);
+      if(job.is_test===false){assert(!reviewPayload.subject.startsWith('[TEST] '));assert(JSON.parse(options.body).p_orders.length>0);}
+      else{assert(reviewPayload.subject.startsWith('[TEST] '));assert(reviewPayload.text.includes('Hi Faith,'));}
       return respond({id:c.id,payload:reviewPayload});
     }
+    if(url.includes('api.paystack.co/refund?')&&refundBlocked){return respond({status:true,data:[{transaction:123,status:'processed',amount:100000}]});}
     if(url.includes('/rest/v1/launch_notifications?')&&options.method==='PATCH'){return respond([]);}
     if(url.includes('/rest/v1/launch_notifications?')&&options.method!=='PATCH'){return respond([{id:c.id,status:'accepted',provider_id:'mock-provider-id'}]);}
     if(url==='https://api.resend.com/emails/mock-provider-id'){return respond({last_event:'delivered'});}
@@ -78,6 +81,12 @@ async function main(){
   assert.equal((await(await call({action:'review',status_only:true,review_id:c.id,review_token:'a'.repeat(64)},'invalid')).json()).result.status,'delivered');assert.equal(sends,1,'A review delivery check must never resend');
   job.expires_at=new Date(Date.now()-1000).toISOString();
   assert.equal((await call({action:'review',review_id:c.id,review_token:'a'.repeat(64)},'invalid')).status,403);assert.equal(sends,1);
+  job.expires_at=new Date(Date.now()+600000).toISOString();job.is_test=false;job.recipient_email='ada@example.com';job.notification_id=null;claimed=false;history.length=0;
+  const approved=await(await call({action:'review',review_id:c.id,review_token:'a'.repeat(64),to:'unapproved@example.com'},'invalid')).json();
+  assert.equal(approved.review,false);assert.equal(approved.result.status,'accepted');assert.equal(sends,2);
+  assert.equal((await(await call({action:'review',review_id:c.id,review_token:'a'.repeat(64)},'invalid')).json()).result.status,'already_claimed');assert.equal(sends,2);
+  refundBlocked=true;
+  assert.equal((await call({action:'review',review_id:c.id,review_token:'a'.repeat(64)},'invalid')).status,400);assert.equal(sends,2,'Refunded customers must never be sent an approved update');
   // Public content must have no old scheduled date, even in generated route metadata.
   const context=vm.createContext({module:{exports:{}}});
   for(const f of ['config.js','script.js']){vm.runInContext(fs.readFileSync(f,'utf8'),context,{filename:f});}

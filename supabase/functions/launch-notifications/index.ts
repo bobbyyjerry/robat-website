@@ -82,8 +82,8 @@ export async function handler(req: Request){
   try{
     const b=await req.json();
     if(b.action==="review"){
-      // This capability can send only the exact review approved in the private
-      // administration table. It grants no Admin or customer-send access.
+      // A private approval binds one recipient and campaign version. Customer
+      // approvals also require fresh payment/refund checks and normal deduplication.
       if(!/^[0-9a-f-]{36}$/i.test(b.review_id||"")||!/^[0-9a-f]{64}$/.test(b.review_token||"")){return reply({error:"Invalid review authorization"},403);}
       const hash=[...new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(b.review_token)))].map(x=>x.toString(16).padStart(2,"0")).join("");
       const job=(await db("launch_review_requests?id=eq."+b.review_id+"&token_hash=eq."+hash))[0];
@@ -105,8 +105,16 @@ export async function handler(req: Request){
       if(!RESEND||!FROM){throw new Error("Resend is not configured.");}
       const c=await campaign(job.campaign_id);
       if(c.updated_at!==job.campaign_version){throw new Error("The email changed. Authorize a new review.");}
-      const n=await rpc("launch_claim_review",{p_id:job.id,p_token_hash:hash,p_payload:emailPayload(c,job.first_name,job.recipient_email,FROM,REPLY,SITE,true)});
-      return reply({review:true,result:n?await deliver(n):{status:"already_claimed"}});
+      const isTest=job.is_test!==false;
+      let person={name:job.first_name,email:job.recipient_email,order_ids:[] as string[]};
+      if(!isTest){
+        const verified=await audience();
+        const eligible=verified.recipients.find(p=>p.email===job.recipient_email);
+        if(!eligible){throw new Error("The approved customer's payment/refund eligibility could not be confirmed. No email sent.");}
+        person=eligible;
+      }
+      const n=await rpc("launch_claim_approved_email",{p_id:job.id,p_token_hash:hash,p_payload:emailPayload(c,person.name,person.email,FROM,REPLY,SITE,isTest),p_orders:person.order_ids});
+      return reply({review:isTest,result:n?await deliver(n):{status:"already_claimed"}});
     }
     const auth=req.headers.get("Authorization")||"";
     if(!auth.startsWith("Bearer ")){return reply({error:"Admin sign-in required"},401);}
